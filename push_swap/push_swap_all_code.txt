@@ -1,0 +1,1634 @@
+PUSH_SWAP PROJECT — COMPLETE SOURCE CODE
+
+
+==============================================================================
+FILE: push_swap.h
+==============================================================================
+
+#ifndef PUSH_SWAP_H
+# define PUSH_SWAP_H
+
+# include <stddef.h>
+# include <unistd.h>
+# include <stdlib.h>
+
+typedef enum e_op
+{
+	SA,
+	SB,
+	SS,
+	PA,
+	PB,
+	RA,
+	RB,
+	RR,
+	RRA,
+	RRB,
+	RRR,
+	OP_COUNT
+}	t_op;
+
+typedef enum e_strat
+{
+	ADAPTIVE,
+	SIMPLE,
+	MEDIUM,
+	COMPLEX
+}	t_strat;
+
+typedef struct s_stack
+{
+	int	*v;
+	int	top;
+	int	size;
+	int	cap;
+}	t_stack;
+
+typedef struct s_ops
+{
+	unsigned char	*buf;
+	int				len;
+	int				cap;
+}	t_ops;
+
+typedef struct s_sort
+{
+	int	*val;
+	int	*idx;
+	int	*tmp;
+	int	inv;
+}	t_sort;
+
+typedef struct s_ad
+{
+	t_ops	best;
+	int		*seq;
+	int		*tail;
+	int		*prev;
+	int		*keep;
+	int		len;
+	int		cost;
+	int		ta;
+	int		tb;
+	int		mode;
+	int		limit;
+	int		split;
+	int		won;
+}	t_ad;
+
+typedef struct s_ctx
+{
+	t_strat		strat;
+	t_stack		a;
+	t_stack		b;
+	t_ops		ops;
+	int			*input;
+	int			n;
+	int			bench;
+	long long	mistakes;
+	long long	pairs;
+	const char	*name;
+	const char	*cls;
+}	t_ctx;
+
+void		zero_bytes(void *p, size_t n);
+int			same_text(const char *a, const char *b);
+int			is_blank(char ch);
+void		write_text(const char *s, int fd);
+void		write_num(long long n, int fd);
+
+void		free_stacks(t_ctx *c);
+void		input_error(t_ctx *c);
+void		init_stacks(t_ctx *c, int n);
+void		reset_stacks(t_ctx *c);
+
+int			next_int(char **sp, int *out);
+int			token_count(char *s);
+void		load_args(t_ctx *c, int argc, char **argv, int allow_flags);
+
+int			assign_ranks(t_ctx *c, int *vals);
+int			rank_at(t_stack *s, int i);
+int			ascending(t_stack *s);
+int			min_index(t_stack *s);
+int			max_index(t_stack *s);
+void		lift_rank(t_ctx *c, int pos, int on_b);
+
+void		apply_move(t_ctx *c, t_op o);
+void		record_move(t_ctx *c, t_op o);
+void		repeat_move(t_ctx *c, t_op o, int times);
+const char	*move_name(t_op o);
+void		write_moves(t_ops *ops, int fd);
+
+void		sort_input(t_ctx *c);
+void		order_three(t_ctx *c);
+void		order_small(t_ctx *c);
+void		select_bands(t_ctx *c);
+void		chunk_sort(t_ctx *c);
+void		radix_sort(t_ctx *c);
+
+void		insert_best(t_ctx *c, t_ad *w);
+int			try_insertions(t_ctx *c, t_ad *w);
+void		choose_chain(t_ctx *c, t_ad *w);
+void		adaptive_sort(t_ctx *c);
+
+void		report_moves(t_ctx *c);
+
+#endif
+
+
+==============================================================================
+FILE: Makefile
+==============================================================================
+
+NAME = push_swap
+
+CC = cc
+CFLAGS = -Wall -Wextra -Werror
+
+SRCS = bench.c \
+       ctx.c \
+       dispatch.c \
+       greedy.c \
+       greedy_run.c \
+       lis.c \
+       main.c \
+       ops.c \
+       output.c \
+       parse.c \
+       parse_utils.c \
+       rank.c \
+       sort_small.c \
+       stack_utils.c \
+       strat_adaptive.c \
+       strat_complex.c \
+       strat_medium.c \
+       strat_simple.c \
+       utils.c
+
+OBJS = $(SRCS:.c=.o)
+
+all: $(NAME)
+
+$(NAME): $(OBJS)
+	$(CC) $(CFLAGS) $(OBJS) -o $(NAME)
+
+%.o: %.c push_swap.h
+	$(CC) $(CFLAGS) -c $< -o $@
+
+clean:
+	rm -f $(OBJS)
+
+fclean: clean
+	rm -f $(NAME)
+
+re: fclean all
+
+.PHONY: all clean fclean re
+
+
+==============================================================================
+FILE: main.c
+==============================================================================
+
+#include "push_swap.h"
+
+int	main(int argc, char **argv)
+{
+	t_ctx	c;
+
+	zero_bytes(&c, sizeof(c));
+	load_args(&c, argc, argv, 1);
+	if (c.n > 0)
+	{
+		sort_input(&c);
+		write_moves(&c.ops, 1);
+		if (c.bench)
+			report_moves(&c);
+	}
+	free_stacks(&c);
+	return (0);
+}
+
+
+==============================================================================
+FILE: ctx.c
+==============================================================================
+
+#include "push_swap.h"
+
+void	free_stacks(t_ctx *c)
+{
+	free(c->input);
+	free(c->a.v);
+	free(c->b.v);
+	free(c->ops.buf);
+	c->input = NULL;
+	c->a.v = NULL;
+	c->b.v = NULL;
+	c->ops.buf = NULL;
+}
+
+void	input_error(t_ctx *c)
+{
+	free_stacks(c);
+	write(2, "Error\n", 6);
+	exit(1);
+}
+
+void	init_stacks(t_ctx *c, int n)
+{
+	c->n = n;
+	c->input = malloc(sizeof(int) * n);
+	c->a.v = malloc(sizeof(int) * n);
+	c->b.v = malloc(sizeof(int) * n);
+	c->ops.cap = 1024;
+	c->ops.buf = malloc(c->ops.cap);
+	if (!c->input || !c->a.v || !c->b.v || !c->ops.buf)
+		input_error(c);
+	c->a.cap = n;
+	c->b.cap = n;
+	c->pairs = (long long)n * (n - 1) / 2;
+}
+
+/* Restore the initial stack a, empty b, forget recorded ops. */
+void	reset_stacks(t_ctx *c)
+{
+	int	i;
+
+	i = 0;
+	while (i < c->n)
+	{
+		c->a.v[i] = c->input[i];
+		i++;
+	}
+	c->a.top = 0;
+	c->a.size = c->n;
+	c->b.top = 0;
+	c->b.size = 0;
+	c->ops.len = 0;
+}
+
+
+==============================================================================
+FILE: parse.c
+==============================================================================
+
+#include "push_swap.h"
+
+/* Returns 1 if s is a known flag (and records it), 0 otherwise.
+** Two different strategy selectors are rejected with -1. */
+static int	parse_option(t_ctx *c, char *s, int *strat_seen)
+{
+	t_strat	st;
+
+	if (same_text(s, "--bench"))
+	{
+		c->bench = 1;
+		return (1);
+	}
+	if (same_text(s, "--simple"))
+		st = SIMPLE;
+	else if (same_text(s, "--medium"))
+		st = MEDIUM;
+	else if (same_text(s, "--complex"))
+		st = COMPLEX;
+	else if (same_text(s, "--adaptive"))
+		st = ADAPTIVE;
+	else
+		return (0);
+	if (*strat_seen && c->strat != st)
+		return (-1);
+	*strat_seen = 1;
+	c->strat = st;
+	return (1);
+}
+
+static int	is_option(char *s)
+{
+	return (s[0] == '-' && s[1] == '-');
+}
+
+/* First pass: handle flags, reject empty arguments, count numbers. */
+static int	input_size(t_ctx *c, int argc, char **argv, int allow_flags)
+{
+	int	i;
+	int	n;
+	int	words;
+	int	strat_seen;
+
+	i = 1;
+	n = 0;
+	strat_seen = 0;
+	while (i < argc)
+	{
+		if (allow_flags && is_option(argv[i]))
+		{
+			if (parse_option(c, argv[i], &strat_seen) != 1)
+				input_error(c);
+		}
+		else
+		{
+			words = token_count(argv[i]);
+			if (words == 0)
+				input_error(c);
+			n += words;
+		}
+		i++;
+	}
+	return (n);
+}
+
+static int	load_values(int argc, char **argv, int *vals, int allow_flags)
+{
+	int		i;
+	int		k;
+	char	*s;
+
+	i = 0;
+	k = 0;
+	while (++i < argc)
+	{
+		if (allow_flags && is_option(argv[i]))
+			continue ;
+		s = argv[i];
+		while (*s)
+		{
+			while (*s && is_blank(*s))
+				s++;
+			if (*s && !next_int(&s, &vals[k++]))
+				return (0);
+		}
+	}
+	return (1);
+}
+
+/* Fills c->input with ranks; c->n stays 0 when there are no numbers. */
+void	load_args(t_ctx *c, int argc, char **argv, int allow_flags)
+{
+	int	n;
+	int	*vals;
+
+	n = input_size(c, argc, argv, allow_flags);
+	if (n == 0)
+		return ;
+	init_stacks(c, n);
+	vals = malloc(sizeof(int) * n);
+	if (!vals)
+		input_error(c);
+	if (!load_values(argc, argv, vals, allow_flags) || !assign_ranks(c, vals))
+	{
+		free(vals);
+		input_error(c);
+	}
+	free(vals);
+}
+
+
+==============================================================================
+FILE: parse_utils.c
+==============================================================================
+
+#include "push_swap.h"
+
+static int	read_sign(char **sp)
+{
+	if (**sp == '-')
+	{
+		(*sp)++;
+		return (-1);
+	}
+	if (**sp == '+')
+		(*sp)++;
+	return (1);
+}
+
+/* Parse one integer token at *sp (no leading spaces), advance past it.
+** Returns 0 on a malformed token or a value outside the int range. */
+int	next_int(char **sp, int *out)
+{
+	long	val;
+	int		sign;
+	int		digits;
+
+	sign = read_sign(sp);
+	val = 0;
+	digits = 0;
+	while (**sp >= '0' && **sp <= '9')
+	{
+		val = val * 10 + (**sp - '0');
+		if (val > 2147483648L)
+			return (0);
+		(*sp)++;
+		digits++;
+	}
+	if (digits == 0 || (**sp && !is_blank(**sp)))
+		return (0);
+	val *= sign;
+	if (val > 2147483647L)
+		return (0);
+	*out = (int)val;
+	return (1);
+}
+
+int	token_count(char *s)
+{
+	int	words;
+
+	words = 0;
+	while (*s)
+	{
+		while (*s && is_blank(*s))
+			s++;
+		if (*s)
+			words++;
+		while (*s && !is_blank(*s))
+			s++;
+	}
+	return (words);
+}
+
+
+==============================================================================
+FILE: rank.c
+==============================================================================
+
+#include "push_swap.h"
+
+/* Merge step; every time a right-half element jumps ahead of the
+** (mid - i) remaining left elements, those are inverted pairs. */
+static void	merge_runs(t_sort *s, int lo, int mid, int hi)
+{
+	int	i;
+	int	j;
+	int	k;
+
+	i = lo;
+	j = mid;
+	k = lo;
+	while (i < mid || j < hi)
+	{
+		if (j >= hi || (i < mid && s->val[s->idx[i]] <= s->val[s->idx[j]]))
+			s->tmp[k++] = s->idx[i++];
+		else
+		{
+			s->inv += mid - i;
+			s->tmp[k++] = s->idx[j++];
+		}
+	}
+	while (lo < hi)
+	{
+		s->idx[lo] = s->tmp[lo];
+		lo++;
+	}
+}
+
+static void	sort_ranks(t_sort *s, int lo, int hi)
+{
+	int	mid;
+
+	if (hi - lo < 2)
+		return ;
+	mid = lo + (hi - lo) / 2;
+	sort_ranks(s, lo, mid);
+	sort_ranks(s, mid, hi);
+	merge_runs(s, lo, mid, hi);
+}
+
+static int	rank_error(t_sort *s)
+{
+	free(s->idx);
+	free(s->tmp);
+	return (0);
+}
+
+/* O(n log n): sorts positions by value, counting inversions (= disorder
+** mistakes), detects duplicates, and replaces values by ranks 0..n-1.
+** Returns 0 on duplicate or allocation failure. */
+int	assign_ranks(t_ctx *c, int *vals)
+{
+	t_sort	s;
+	int		k;
+
+	s.val = vals;
+	s.inv = 0;
+	s.idx = malloc(sizeof(int) * c->n);
+	s.tmp = malloc(sizeof(int) * c->n);
+	if (!s.idx || !s.tmp)
+		return (rank_error(&s));
+	k = -1;
+	while (++k < c->n)
+		s.idx[k] = k;
+	sort_ranks(&s, 0, c->n);
+	k = -1;
+	while (++k < c->n)
+	{
+		if (k > 0 && vals[s.idx[k]] == vals[s.idx[k - 1]])
+			return (rank_error(&s));
+		c->input[s.idx[k]] = k;
+	}
+	c->mistakes = s.inv;
+	rank_error(&s);
+	return (1);
+}
+
+
+==============================================================================
+FILE: ops.c
+==============================================================================
+
+#include "push_swap.h"
+
+static void	swap_top(t_stack *s)
+{
+	int	i;
+	int	j;
+	int	tmp;
+
+	if (s->size < 2)
+		return ;
+	i = s->top;
+	j = (s->top + 1) % s->cap;
+	tmp = s->v[i];
+	s->v[i] = s->v[j];
+	s->v[j] = tmp;
+}
+
+static void	transfer_top(t_stack *dst, t_stack *src)
+{
+	int	x;
+
+	if (src->size == 0)
+		return ;
+	x = src->v[src->top];
+	src->top = (src->top + 1) % src->cap;
+	src->size--;
+	dst->top = (dst->top - 1 + dst->cap) % dst->cap;
+	dst->v[dst->top] = x;
+	dst->size++;
+}
+
+/* First element becomes last. */
+static void	roll_up(t_stack *s)
+{
+	if (s->size < 2)
+		return ;
+	s->v[(s->top + s->size) % s->cap] = s->v[s->top];
+	s->top = (s->top + 1) % s->cap;
+}
+
+/* Last element becomes first. */
+static void	roll_down(t_stack *s)
+{
+	if (s->size < 2)
+		return ;
+	s->top = (s->top - 1 + s->cap) % s->cap;
+	s->v[s->top] = s->v[(s->top + s->size) % s->cap];
+}
+
+void	apply_move(t_ctx *c, t_op o)
+{
+	if (o == SA || o == SS)
+		swap_top(&c->a);
+	if (o == SB || o == SS)
+		swap_top(&c->b);
+	if (o == PA)
+		transfer_top(&c->a, &c->b);
+	if (o == PB)
+		transfer_top(&c->b, &c->a);
+	if (o == RA || o == RR)
+		roll_up(&c->a);
+	if (o == RB || o == RR)
+		roll_up(&c->b);
+	if (o == RRA || o == RRR)
+		roll_down(&c->a);
+	if (o == RRB || o == RRR)
+		roll_down(&c->b);
+}
+
+
+==============================================================================
+FILE: output.c
+==============================================================================
+
+#include "push_swap.h"
+
+static void	grow_log(t_ctx *c)
+{
+	unsigned char	*nbuf;
+	int				i;
+
+	nbuf = malloc(c->ops.cap * 2);
+	if (!nbuf)
+		input_error(c);
+	i = 0;
+	while (i < c->ops.len)
+	{
+		nbuf[i] = c->ops.buf[i];
+		i++;
+	}
+	free(c->ops.buf);
+	c->ops.buf = nbuf;
+	c->ops.cap *= 2;
+}
+
+/* Apply an operation to the stacks and record it (nothing is printed yet). */
+void	record_move(t_ctx *c, t_op o)
+{
+	if (c->ops.len == c->ops.cap)
+		grow_log(c);
+	apply_move(c, o);
+	c->ops.buf[c->ops.len++] = (unsigned char)o;
+}
+
+void	repeat_move(t_ctx *c, t_op o, int times)
+{
+	while (times-- > 0)
+		record_move(c, o);
+}
+
+const char	*move_name(t_op o)
+{
+	const char	*names;
+
+	names = "sa\0\0sb\0\0ss\0\0pa\0\0pb\0\0ra\0\0rb\0\0rr\0\0rra\0rrb\0rrr\0";
+	return (names + 4 * o);
+}
+
+void	write_moves(t_ops *ops, int fd)
+{
+	char		buf[4096];
+	int			len;
+	int			i;
+	const char	*name;
+
+	len = 0;
+	i = 0;
+	while (i < ops->len)
+	{
+		if (len > 4090)
+		{
+			write(fd, buf, len);
+			len = 0;
+		}
+		name = move_name(ops->buf[i++]);
+		while (*name)
+			buf[len++] = *name++;
+		buf[len++] = '\n';
+	}
+	if (len > 0)
+		write(fd, buf, len);
+}
+
+
+==============================================================================
+FILE: stack_utils.c
+==============================================================================
+
+#include "push_swap.h"
+
+/* Value at depth i (0 = top). Caller guarantees 0 <= i < size. */
+int	rank_at(t_stack *s, int i)
+{
+	return (s->v[(s->top + i) % s->cap]);
+}
+
+/* Ascending from top to bottom (empty and single stacks are sorted). */
+int	ascending(t_stack *s)
+{
+	int	i;
+
+	i = 1;
+	while (i < s->size)
+	{
+		if (rank_at(s, i - 1) > rank_at(s, i))
+			return (0);
+		i++;
+	}
+	return (1);
+}
+
+int	min_index(t_stack *s)
+{
+	int	i;
+	int	best;
+
+	i = 1;
+	best = 0;
+	while (i < s->size)
+	{
+		if (rank_at(s, i) < rank_at(s, best))
+			best = i;
+		i++;
+	}
+	return (best);
+}
+
+int	max_index(t_stack *s)
+{
+	int	i;
+	int	best;
+
+	i = 1;
+	best = 0;
+	while (i < s->size)
+	{
+		if (rank_at(s, i) > rank_at(s, best))
+			best = i;
+		i++;
+	}
+	return (best);
+}
+
+/* Bring the element at depth pos to the top of a (on_b = 0) or b,
+** using whichever rotation direction is shorter. */
+void	lift_rank(t_ctx *c, int pos, int on_b)
+{
+	t_stack	*s;
+
+	s = &c->a;
+	if (on_b)
+		s = &c->b;
+	if (pos <= s->size / 2)
+		repeat_move(c, RA + on_b, pos);
+	else
+		repeat_move(c, RRA + on_b, s->size - pos);
+}
+
+
+==============================================================================
+FILE: utils.c
+==============================================================================
+
+#include "push_swap.h"
+
+void	zero_bytes(void *p, size_t n)
+{
+	unsigned char	*b;
+
+	b = p;
+	while (n-- > 0)
+		*b++ = 0;
+}
+
+int	same_text(const char *a, const char *b)
+{
+	while (*a && *a == *b)
+	{
+		a++;
+		b++;
+	}
+	return (*a == *b);
+}
+
+int	is_blank(char ch)
+{
+	return (ch == ' ' || (ch >= '\t' && ch <= '\r'));
+}
+
+void	write_text(const char *s, int fd)
+{
+	int	len;
+
+	len = 0;
+	while (s[len])
+		len++;
+	write(fd, s, len);
+}
+
+void	write_num(long long n, int fd)
+{
+	char	ch;
+
+	if (n < 0)
+	{
+		write(fd, "-", 1);
+		n = -n;
+	}
+	if (n >= 10)
+		write_num(n / 10, fd);
+	ch = '0' + n % 10;
+	write(fd, &ch, 1);
+}
+
+
+==============================================================================
+FILE: sort_small.c
+==============================================================================
+
+#include "push_swap.h"
+
+/* Sorts a stack a of exactly 2 or 3 elements in at most 2 ops:
+** max on top -> ra, max in the middle -> rra, then sa if the top is out
+** of order. Covers the 6 permutations of 3 (0, 1 or 2 ops). */
+void	order_three(t_ctx *c)
+{
+	int	mx;
+
+	if (c->a.size == 3)
+	{
+		mx = max_index(&c->a);
+		if (mx == 0)
+			record_move(c, RA);
+		else if (mx == 1)
+			record_move(c, RRA);
+	}
+	if (rank_at(&c->a, 0) > rank_at(&c->a, 1))
+		record_move(c, SA);
+}
+
+/* n <= 5: push the smallest elements to b (shortest rotation each), sort
+** the last 3, push back. Worst cases: n=3 -> 2, n=4 -> 6, n=5 -> 10 ops. */
+void	order_small(t_ctx *c)
+{
+	while (c->a.size > 3)
+	{
+		lift_rank(c, min_index(&c->a), 0);
+		record_move(c, PB);
+	}
+	order_three(c);
+	repeat_move(c, PA, c->b.size);
+}
+
+
+==============================================================================
+FILE: strat_simple.c
+==============================================================================
+
+#include "push_swap.h"
+
+/* Visit eight rank bands from largest to smallest. One full lap keeps
+** the survivors in order. Prepend each band by selecting maxima from b. */
+void	select_bands(t_ctx *c)
+{
+	int	band;
+	int	left;
+
+	band = 8;
+	while (band-- > 0)
+	{
+		left = c->a.size;
+		while (left-- > 0)
+		{
+			if ((long long)rank_at(&c->a, 0) * 8 / c->n == band)
+				record_move(c, PB);
+			else
+				record_move(c, RA);
+		}
+		while (c->b.size > 0)
+		{
+			lift_rank(c, max_index(&c->b), 1);
+			record_move(c, PA);
+		}
+	}
+}
+
+
+==============================================================================
+FILE: strat_medium.c
+==============================================================================
+
+#include "push_swap.h"
+
+/* Window width ~ 2 * sqrt(n) (rounded up integer square root). */
+static int	band_width(int n)
+{
+	int	r;
+
+	r = 1;
+	while (r * r < n)
+		r++;
+	return (2 * r);
+}
+
+static int	in_band(int v, int lo, int hi)
+{
+	return (v >= lo && v < hi);
+}
+
+/* Push every rank of [lo, hi) to b, scanning a with ra only (one lap of a
+** at most). The lower half of the window is sent to b's bottom (rb, or rr
+** when a must rotate anyway) so b stays ordered by half-windows. */
+static void	send_band(t_ctx *c, int lo, int hi)
+{
+	int	left;
+	int	mid;
+
+	left = hi - lo;
+	mid = lo + (hi - lo) / 2;
+	while (left > 0)
+	{
+		if (!in_band(rank_at(&c->a, 0), lo, hi))
+		{
+			record_move(c, RA);
+			continue ;
+		}
+		record_move(c, PB);
+		left--;
+		if (rank_at(&c->b, 0) >= mid || c->b.size < 2)
+			continue ;
+		if (left > 0 && !in_band(rank_at(&c->a, 0), lo, hi))
+			record_move(c, RR);
+		else
+			record_move(c, RB);
+	}
+}
+
+/* b holds ranks 0..|b|-1: bring the max up (shorter way) and pa it. */
+static void	collect_max(t_ctx *c)
+{
+	while (c->b.size > 0)
+	{
+		lift_rank(c, max_index(&c->b), 1);
+		record_move(c, PA);
+	}
+}
+
+/*
+** Chunk sort. a is cut into k = n / w windows of w ~ 2*sqrt(n) consecutive
+** ranks. Pushing a window costs at most one lap of a (<= n ra), so phase 1
+** is <= k * n + 2n = O(n sqrt n). In b, half-windows are stacked in order
+** (upper halves on top, lower halves at the bottom): the ranks of the
+** current window form one cyclic arc of b of length <= w that contains the
+** top, so each max is <= w rotations away: phase 2 <= n * (w + 1).
+*/
+void	chunk_sort(t_ctx *c)
+{
+	int	w;
+	int	lo;
+	int	hi;
+
+	w = band_width(c->n);
+	lo = 0;
+	while (lo < c->n)
+	{
+		hi = lo + w;
+		if (hi > c->n)
+			hi = c->n;
+		send_band(c, lo, hi);
+		lo = hi;
+	}
+	collect_max(c);
+}
+
+
+==============================================================================
+FILE: strat_complex.c
+==============================================================================
+
+#include "push_swap.h"
+
+/* One stable partition pass on bit `bit` of the ranks: 0 -> b, 1 -> stays
+** in a (rotated to the bottom), then everything comes back on top. */
+static void	split_bit(t_ctx *c, int bit)
+{
+	int	left;
+
+	left = c->a.size;
+	while (left-- > 0)
+	{
+		if ((rank_at(&c->a, 0) >> bit) & 1)
+			record_move(c, RA);
+		else
+			record_move(c, PB);
+	}
+	repeat_move(c, PA, c->b.size);
+}
+
+/*
+** LSD binary radix sort on ranks 0..n-1. There are B = ceil(log2 n) bits;
+** each pass costs n ops (pb or ra per element) + |b| ops (pa), so the total
+** is <= B * (n + n) = O(n log n). Passes stop as soon as a is sorted.
+*/
+void	radix_sort(t_ctx *c)
+{
+	int	bit;
+
+	bit = 0;
+	while (((c->n - 1) >> bit) != 0 && !ascending(&c->a))
+	{
+		split_bit(c, bit);
+		bit++;
+	}
+}
+
+
+==============================================================================
+FILE: lis.c
+==============================================================================
+
+#include "push_swap.h"
+
+/* First k in [0, len) with seq[tail[k]] >= x (patience binary search). */
+static int	find_tail(t_ad *w, int len, int x)
+{
+	int	lo;
+	int	hi;
+	int	mid;
+
+	lo = 0;
+	hi = len;
+	while (lo < hi)
+	{
+		mid = (lo + hi) / 2;
+		if (w->seq[w->tail[mid]] < x)
+			lo = mid + 1;
+		else
+			hi = mid;
+	}
+	return (lo);
+}
+
+/* LIS length of the input read circularly from start s, O(n log n). */
+static int	build_chain(t_ad *w, int *in, int n, int s)
+{
+	int	i;
+	int	k;
+	int	len;
+
+	i = 0;
+	len = 0;
+	while (i < n)
+	{
+		w->seq[i] = in[(s + i) % n];
+		k = find_tail(w, len, w->seq[i]);
+		w->prev[i] = -1;
+		if (k > 0)
+			w->prev[i] = w->tail[k - 1];
+		w->tail[k] = i;
+		if (k == len)
+			len++;
+		i++;
+	}
+	return (len);
+}
+
+static void	mark_chain(t_ad *w, int n, int len)
+{
+	int	i;
+
+	i = 0;
+	while (i < n)
+		w->keep[i++] = 0;
+	i = w->tail[len - 1];
+	while (i >= 0)
+	{
+		w->keep[w->seq[i]] = 1;
+		i = w->prev[i];
+	}
+}
+
+static void	test_start(t_ctx *c, t_ad *w, int s)
+{
+	int	len;
+
+	len = build_chain(w, c->input, c->n, s);
+	if (len > w->len)
+	{
+		w->len = len;
+		mark_chain(w, c->n, len);
+	}
+}
+
+/*
+** Longest increasing subsequence of a read circularly: the kept ranks form
+** a rotated sorted sequence, whatever the start. The start at the minimum
+** is tried first (it gives len = n when a is already a rotated sort).
+** shortcut: at most ~512 starts (O(512 n log n) CPU), all of them up to
+** n = 512; raise the cap only if circular LIS quality matters for big n.
+*/
+void	choose_chain(t_ctx *c, t_ad *w)
+{
+	int	s;
+	int	step;
+
+	w->len = 0;
+	s = 0;
+	while (c->input[s] != 0)
+		s++;
+	test_start(c, w, s);
+	step = 1 + c->n / 512;
+	s = 0;
+	while (s < c->n)
+	{
+		test_start(c, w, s);
+		s += step;
+	}
+}
+
+
+==============================================================================
+FILE: greedy.c
+==============================================================================
+
+#include "push_swap.h"
+
+/*
+** a is a rotated sorted sequence whose minimum is at depth pmin: binary
+** search the depth of the successor of x (or of the minimum if x is the
+** new maximum). Pushing x on top of that element keeps a rotated sorted.
+*/
+static int	successor(t_stack *a, int pmin, int x)
+{
+	int	lo;
+	int	hi;
+	int	mid;
+
+	lo = 0;
+	hi = a->size;
+	while (lo < hi)
+	{
+		mid = (lo + hi) / 2;
+		if (rank_at(a, (pmin + mid) % a->size) < x)
+			lo = mid + 1;
+		else
+			hi = mid;
+	}
+	return ((pmin + lo) % a->size);
+}
+
+/*
+** Rotations to bring depth ta of a and depth tb of b to the tops:
+** mode 0 ra/rb (shared as rr), 1 rra/rrb (shared as rrr), 2 ra+rrb,
+** 3 rra+rb. Returns the cheapest count and stores its mode.
+*/
+static int	turn_cost(t_ctx *c, int ta, int tb, int *mode)
+{
+	int	v[4];
+	int	ua;
+	int	ub;
+	int	i;
+
+	ua = c->a.size - ta;
+	ub = c->b.size - tb;
+	v[0] = ta;
+	if (tb > ta)
+		v[0] = tb;
+	v[1] = ua;
+	if (ub > ua)
+		v[1] = ub;
+	v[2] = ta + ub;
+	v[3] = ua + tb;
+	*mode = 0;
+	i = 1;
+	while (i < 4)
+	{
+		if (v[i] < v[*mode])
+			*mode = i;
+		i++;
+	}
+	return (v[*mode]);
+}
+
+static void	price_insert(t_ctx *c, t_ad *w, int pmin, int tb)
+{
+	int	ta;
+	int	cost;
+	int	mode;
+
+	ta = successor(&c->a, pmin, rank_at(&c->b, tb));
+	cost = turn_cost(c, ta, tb, &mode);
+	if (cost < w->cost)
+	{
+		w->cost = cost;
+		w->ta = ta;
+		w->tb = tb;
+		w->mode = mode;
+	}
+}
+
+static void	turn_stacks(t_ctx *c, int x, int y, int mode)
+{
+	t_op	ra;
+	t_op	rb;
+	t_op	rr;
+
+	ra = RA;
+	rb = RB;
+	rr = RR;
+	if (mode == 1)
+		rr = RRR;
+	if (mode == 1 || mode == 3)
+		ra = RRA;
+	if (mode == 1 || mode == 2)
+		rb = RRB;
+	while (mode < 2 && x > 0 && y > 0)
+	{
+		record_move(c, rr);
+		x--;
+		y--;
+	}
+	repeat_move(c, ra, x);
+	repeat_move(c, rb, y);
+	record_move(c, PA);
+}
+
+/*
+** Insert the b element with the cheapest total rotation cost. A depth d
+** from either end of b costs at least d, so the scan stops once d reaches
+** the best cost found: usually far fewer than |b| candidates are checked.
+*/
+void	insert_best(t_ctx *c, t_ad *w)
+{
+	int	d;
+	int	pmin;
+	int	x;
+	int	y;
+
+	pmin = min_index(&c->a);
+	w->cost = 2 * c->n + 2;
+	d = 0;
+	while (d < w->cost && 2 * d < c->b.size)
+	{
+		price_insert(c, w, pmin, d);
+		price_insert(c, w, pmin, c->b.size - 1 - d);
+		d++;
+	}
+	x = w->ta;
+	y = w->tb;
+	if (w->mode == 1 || w->mode == 3)
+		x = c->a.size - x;
+	if (w->mode == 1 || w->mode == 2)
+		y = c->b.size - y;
+	turn_stacks(c, x, y, w->mode);
+}
+
+
+==============================================================================
+FILE: greedy_run.c
+==============================================================================
+
+#include "push_swap.h"
+
+/*
+** Forward scan: ra over kept ranks, pb the others. With split > 0, ranks
+** below split are rotated to the bottom of b (rough presort of b); that rb
+** is delayed so it merges with the next ra into rr. A trailing rb is
+** dropped (b's rotation does not matter). Returns 0 if over the limit.
+*/
+static int	scan_forward(t_ctx *c, t_ad *w, int left)
+{
+	int	pend;
+	int	x;
+
+	pend = 0;
+	while (left > 0)
+	{
+		if (c->ops.len >= w->limit)
+			return (0);
+		x = rank_at(&c->a, 0);
+		if (w->keep[x] && pend)
+			record_move(c, RR);
+		else if (w->keep[x])
+			record_move(c, RA);
+		else if (pend)
+			record_move(c, RB);
+		pend = (!w->keep[x] && x < w->split);
+		if (!w->keep[x])
+		{
+			record_move(c, PB);
+			left--;
+		}
+	}
+	return (1);
+}
+
+/* Backward scan: rra, pb if not kept; used when the displaced ranks sit
+** near the bottom of a. */
+static int	scan_reverse(t_ctx *c, t_ad *w, int left)
+{
+	while (left > 0)
+	{
+		if (c->ops.len >= w->limit)
+			return (0);
+		record_move(c, RRA);
+		if (!w->keep[rank_at(&c->a, 0)])
+		{
+			record_move(c, PB);
+			left--;
+		}
+	}
+	return (1);
+}
+
+/* 1 if scanning a backward reaches every displaced rank sooner. */
+static int	prefer_reverse(t_ctx *c, t_ad *w)
+{
+	int	first;
+	int	last;
+
+	first = 0;
+	while (first < c->n && w->keep[c->input[first]])
+		first++;
+	last = c->n - 1;
+	while (last >= 0 && w->keep[c->input[last]])
+		last--;
+	return (c->n - first < last + 1);
+}
+
+/*
+** One LIS + greedy-insertion candidate: push the non-LIS ranks to b, insert
+** them back one by one at the cheapest place, rotate the minimum to the top.
+** Returns 1 only if it finished strictly under w->limit ops. Between two
+** limit checks at most n + 2 ops are added, so a buffer of limit + 2n + 8
+** never grows (no reallocation while adaptive holds its second buffer).
+*/
+int	try_insertions(t_ctx *c, t_ad *w)
+{
+	int	ok;
+
+	reset_stacks(c);
+	if (w->split == 0 && prefer_reverse(c, w))
+		ok = scan_reverse(c, w, c->n - w->len);
+	else
+		ok = scan_forward(c, w, c->n - w->len);
+	while (ok && c->b.size > 0)
+	{
+		if (c->ops.len >= w->limit)
+			return (0);
+		insert_best(c, w);
+	}
+	if (!ok || c->ops.len >= w->limit)
+		return (0);
+	lift_rank(c, min_index(&c->a), 0);
+	return (c->ops.len < w->limit);
+}
+
+
+==============================================================================
+FILE: strat_adaptive.c
+==============================================================================
+
+#include "push_swap.h"
+
+/* One lap repairs disjoint neighboring inversions in at most 3n/2 moves. */
+static int	repair_neighbors(t_ctx *c)
+{
+	int	i;
+
+	i = 0;
+	while (i < c->n)
+	{
+		if (rank_at(&c->a, 0) != i)
+		{
+			if (rank_at(&c->a, 1) != i || rank_at(&c->a, 0) != i + 1)
+				return (0);
+			record_move(c, SA);
+		}
+		record_move(c, RA);
+		i++;
+	}
+	return (1);
+}
+
+static void	run_baseline(t_ctx *c)
+{
+	reset_stacks(c);
+	if (5 * c->mistakes < c->pairs && repair_neighbors(c))
+	{
+		c->name = "Adaptive (low disorder: neighbor repair)";
+		return ;
+	}
+	reset_stacks(c);
+	if (5 * c->mistakes >= c->pairs && 2 * c->mistakes < c->pairs)
+		chunk_sort(c);
+	else
+	{
+		if (5 * c->mistakes < c->pairs)
+			c->name = "Adaptive (low disorder: radix)";
+		radix_sort(c);
+	}
+}
+
+/*
+** Work buffers. Both op buffers get room for limit + 2n + 8 ops, which a
+** bounded candidates never exceed, so the log never grows
+** while two buffers are alive. On failure everything is freed, then Error.
+*/
+static void	init_trials(t_ctx *c, t_ad *w)
+{
+	unsigned char	*buf;
+
+	w->won = 0;
+	w->best.cap = w->limit + 2 * c->n + 8;
+	w->best.len = 0;
+	w->seq = malloc(sizeof(int) * 4 * c->n);
+	w->best.buf = malloc(w->best.cap);
+	buf = malloc(w->best.cap);
+	if (!w->seq || !w->best.buf || !buf)
+	{
+		free(w->seq);
+		free(w->best.buf);
+		free(buf);
+		input_error(c);
+	}
+	free(c->ops.buf);
+	c->ops.buf = buf;
+	c->ops.cap = w->best.cap;
+	c->ops.len = 0;
+	w->tail = w->seq + c->n;
+	w->prev = w->seq + 2 * c->n;
+	w->keep = w->seq + 3 * c->n;
+}
+
+/* Run one candidate; if it beats the limit, its buffer becomes best. */
+static void	test_pivot(t_ctx *c, t_ad *w, int split)
+{
+	t_ops	tmp;
+
+	w->split = split;
+	if (!try_insertions(c, w))
+		return ;
+	tmp = w->best;
+	w->best = c->ops;
+	c->ops = tmp;
+	w->limit = w->best.len;
+	w->won = 1;
+	if (5 * c->mistakes < c->pairs)
+		c->name = "Adaptive (low disorder: LIS insertion)";
+	else if (2 * c->mistakes < c->pairs)
+		c->name = "Adaptive (medium disorder: LIS insertion)";
+	else
+		c->name = "Adaptive (high disorder: LIS insertion)";
+}
+
+/*
+** Best-of: the guaranteed method first fixes the op budget, then LIS +
+** greedy insertion candidates (b not presorted, then presorted around 20%
+** .. 80% of the ranks) try to beat it. The output is the shortest list, so
+** it is never longer than the guaranteed bound. Guaranteed methods are
+** deterministic: if no candidate wins, the guaranteed one is replayed.
+*/
+void	adaptive_sort(t_ctx *c)
+{
+	t_ad	w;
+	int		k;
+
+	run_baseline(c);
+	w.limit = c->ops.len;
+	init_trials(c, &w);
+	choose_chain(c, &w);
+	test_pivot(c, &w, 0);
+	k = 2;
+	while (k <= 8)
+	{
+		test_pivot(c, &w, c->n * k / 10);
+		k++;
+	}
+	free(w.seq);
+	if (w.won)
+	{
+		free(c->ops.buf);
+		c->ops = w.best;
+		return ;
+	}
+	free(w.best.buf);
+	run_baseline(c);
+}
+
+
+==============================================================================
+FILE: dispatch.c
+==============================================================================
+
+#include "push_swap.h"
+
+/* disorder < 0.2  <=>  5 * mistakes < pairs (exact integer comparison). */
+static void	name_regime(t_ctx *c)
+{
+	if (!c->pairs || 5 * c->mistakes < c->pairs)
+	{
+		c->name = "Adaptive (low disorder: neighbor repair / LIS / radix)";
+		c->cls = "O(n) target (bounded displacement), O(n log n) cap";
+	}
+	else if (2 * c->mistakes < c->pairs)
+	{
+		c->name = "Adaptive (medium disorder: chunk-bounded)";
+		c->cls = "O(n\xe2\x88\x9an)";
+	}
+	else
+	{
+		c->name = "Adaptive (high disorder: radix-bounded)";
+		c->cls = "O(n log n)";
+	}
+}
+
+static void	name_method(t_ctx *c)
+{
+	if (c->strat == SIMPLE)
+	{
+		c->name = "Simple (selection in eight bands)";
+		c->cls = "O(n\xc2\xb2)";
+	}
+	else if (c->strat == MEDIUM)
+	{
+		c->name = "Medium (chunk sort)";
+		c->cls = "O(n\xe2\x88\x9an)";
+	}
+	else if (c->strat == COMPLEX)
+	{
+		c->name = "Complex (LSD radix sort)";
+		c->cls = "O(n log n)";
+	}
+	else
+		name_regime(c);
+}
+
+/* Leaves the final operation list in c->ops. */
+void	sort_input(t_ctx *c)
+{
+	name_method(c);
+	reset_stacks(c);
+	if (ascending(&c->a))
+	{
+		if (c->strat == ADAPTIVE)
+		{
+			c->name = "Adaptive (already sorted, low disorder)";
+			c->cls = "O(1) moves";
+		}
+		return ;
+	}
+	if (c->n <= 5 && c->strat == ADAPTIVE)
+	{
+		c->name = "Adaptive (small sort)";
+		c->cls = "O(1) for n <= 5";
+		order_small(c);
+	}
+	else if (c->strat == SIMPLE)
+		select_bands(c);
+	else if (c->strat == MEDIUM)
+		chunk_sort(c);
+	else if (c->strat == COMPLEX)
+		radix_sort(c);
+	else
+		adaptive_sort(c);
+}
+
+
+==============================================================================
+FILE: bench.c
+==============================================================================
+
+
+#include "push_swap.h"
+
+
+static void	show_disorder(t_ctx *c)
+{
+	long long	hundredths;
+
+	hundredths = 0;
+	if (c->pairs > 0)
+		hundredths = (c->mistakes * 20000 + c->pairs) / (2 * c->pairs);
+	write_text("[bench] disorder: ", 2);
+	write_num(hundredths / 100, 2);
+	write_text(".", 2);
+	if (hundredths % 100 < 10)
+		write_text("0", 2);
+	write_num(hundredths % 100, 2);
+	write_text("%\n", 2);
+}
+
+static void	show_count(t_op o, long long n, const char *sep)
+{
+	write_text(sep, 2);
+	write_text(move_name(o), 2);
+	write_text(": ", 2);
+	write_num(n, 2);
+}
+
+static void	show_counts(t_ctx *c)
+{
+	long long	counts[OP_COUNT];
+	int			i;
+
+	zero_bytes(counts, sizeof(counts));
+	i = 0;
+	while (i < c->ops.len)
+	{
+		counts[c->ops.buf[i]]++;
+		i++;
+	}
+	write_text("[bench]", 2);
+	i = SA;
+	while (i < OP_COUNT)
+	{
+		if (i == RA)
+			write_text("\n[bench]", 2);
+		show_count(i, counts[i], " ");
+		i++;
+	}
+	write_text("\n", 2);
+}
+
+void	report_moves(t_ctx *c)
+{
+	show_disorder(c);
+	write_text("[bench] strategy: ", 2);
+	write_text(c->name, 2);
+	write_text(" / ", 2);
+	write_text(c->cls, 2);
+	write_text("\n[bench] total_ops: ", 2);
+	write_num(c->ops.len, 2);
+	write_text("\n", 2);
+	show_counts(c);
+}
