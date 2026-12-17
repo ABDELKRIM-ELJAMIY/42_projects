@@ -5,12 +5,12 @@
 /*                                                    +:+ +:+         +:+     */
 /*   By: abeljami <abeljami@student.42malaga.com    +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
-/*   Created: 2026/12/11 21:33:40 by abeljami          #+#    #+#             */
-/*   Updated: 2026/12/11 21:33:40 by abeljami         ###   ########.fr       */
+/*   Created: 2026/12/17 14:57:04 by abeljami          #+#    #+#             */
+/*   Updated: 2026/12/17 14:57:11 by abeljami         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
-# ifndef PUSH_SWAP_H
+#ifndef PUSH_SWAP_H
 # define PUSH_SWAP_H
 
 # include <unistd.h>
@@ -18,44 +18,46 @@
 # include <limits.h>
 # include <stddef.h>
 
-typedef struct s_node 
+typedef struct s_node
 {
-    struct s_node *next;
-    struct s_node *prev;
-    int value;
-    int index;
-} t_node;
+	struct s_node	*next;
+	struct s_node	*prev;
+	int				value;
+	int				index;
+}	t_node;
+
 typedef enum strategy
 {
-    ADAPTIVE = 0,
-    SIMPLE,
-    MEDIUM,
-    COMPLEX
-} t_strategey;
+	ADAPTIVE = 0,
+	SIMPLE,
+	MEDIUM,
+	COMPLEX
+}	t_strategy;
 
 typedef struct s_data
 {
-    t_node *stack_a;
-    t_node *stack_b;
-    int size_a;
-    int size_b;
-    int total_count;
-    int ra_count;
-    int rb_count;
-    int rr_count;
-    int rra_count;
-    int rrb_count;
-    int rrr_count;
-    int pa_count;
-    int pb_count;
-    int sa_count;
-    int sb_count;
-    int ss_count;
-    t_strategey strategy;
-    double disorder;
-    int bench;
-    int has_strategy;
-} t_data;
+	t_node		*stack_a;
+	t_node		*stack_b;
+	int			size_a;
+	int			size_b;
+	int			total_count;
+	int			ra_count;
+	int			rb_count;
+	int			rr_count;
+	int			rra_count;
+	int			rrb_count;
+	int			rrr_count;
+	int			pa_count;
+	int			pb_count;
+	int			sa_count;
+	int			sb_count;
+	int			ss_count;
+	t_strategy	strategy;
+	double		disorder;
+	int			bench;
+	int			has_strategy;
+}	t_data;
+
 void	sa(t_data *data);
 void	sb(t_data *data);
 void	ss(t_data *data);
