@@ -6,7 +6,7 @@
 /*   By: abeljami <abeljami@student.42malaga.com    +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/12/17 14:59:39 by abeljami          #+#    #+#             */
-/*   Updated: 2026/12/17 14:59:41 by abeljami         ###   ########.fr       */
+/*   Updated: 2026/12/18 17:26:02 by abeljami         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
@@ -29,7 +29,8 @@ void	pb(t_data *data)
 	data->stack_b = node_to_push;
 	data->size_a--;
 	data->size_b++;
-	write(1, "pb\n", 3);
+	if (data->bench != 2)
+		write(1, "pb\n", 3);
 	data->total_count++;
 	data->pb_count++;
 }
@@ -51,7 +52,8 @@ void	pa(t_data *data)
 	data->stack_a = node_to_push;
 	data->size_a++;
 	data->size_b--;
-	write(1, "pa\n", 3);
+	if (data->bench != 2)
+		write(1, "pa\n", 3);
 	data->total_count++;
 	data->pa_count++;
 }

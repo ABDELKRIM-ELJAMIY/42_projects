@@ -11,9 +11,10 @@
 /* ************************************************************************** */
 
 #include "push_swap.h"
-void start_to_zero(t_data *s_data)
+
+void	start_to_zero(t_data *s_data)
 {
-  	s_data->stack_a = NULL;
+	s_data->stack_a = NULL;
 	s_data->stack_b = NULL;
 	s_data->size_a = 0;
 	s_data->size_b = 0;
@@ -32,5 +33,5 @@ void start_to_zero(t_data *s_data)
 	s_data->strategy = ADAPTIVE;
 	s_data->disorder = 0.0;
 	s_data->bench = 0;
-	s_data->has_strategy = 0;  
+	s_data->has_strategy = 0;
 }

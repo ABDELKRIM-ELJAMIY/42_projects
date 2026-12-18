@@ -6,7 +6,7 @@
 /*   By: abeljami <abeljami@student.42malaga.com    +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/12/12 21:11:12 by abeljami          #+#    #+#             */
-/*   Updated: 2026/12/12 21:11:12 by abeljami         ###   ########.fr       */
+/*   Updated: 2026/12/18 17:26:14 by abeljami         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
@@ -35,7 +35,8 @@ void	sa(t_data *data)
 	if (!data || !data->stack_a || !data->stack_a->next)
 		return ;
 	swap(&data->stack_a);
-	write(1, "sa\n", 3);
+	if (data->bench != 2)
+		write(1, "sa\n", 3);
 	data->total_count++;
 	data->sa_count++;
 }
@@ -45,7 +46,8 @@ void	sb(t_data *data)
 	if (!data || !data->stack_b || !data->stack_b->next)
 		return ;
 	swap(&data->stack_b);
-	write(1, "sb\n", 3);
+	if (data->bench != 2)
+		write(1, "sb\n", 3);
 	data->total_count++;
 	data->sb_count++;
 }
@@ -69,7 +71,8 @@ void	ss(t_data *data)
 	}
 	if (swapped)
 	{
-		write(1, "ss\n", 3);
+		if (data->bench != 2)
+			write(1, "ss\n", 3);
 		data->total_count++;
 		data->ss_count++;
 	}
